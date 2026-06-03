@@ -90,11 +90,7 @@ return {
 <img width="1470" height="296" alt="Pasted Graphic 1" src="https://github.com/user-attachments/assets/fd46f965-1d40-4300-b141-5a0d10688ade" />
 
 ### How It Works:
-**Lambda Triggered**
-      │
-      ├─► Filter EC2 by tag Action=Auto-Stop  AND state=running  → stop_instances()
-      │
-      └─► Filter EC2 by tag Action=Auto-Start AND state=stopped → start_instances()
+<img width="552" height="96" alt="image" src="https://github.com/user-attachments/assets/b9601615-a83e-4586-8d91-0f45d45e51ed" />
 
 # Assignment - 2
 
@@ -225,25 +221,8 @@ return {
 <img width="1470" height="556" alt="Pasted Graphic 19" src="https://github.com/user-attachments/assets/ac97c8d0-2916-46ee-9929-7d96dca50064" />
 
 ### How It Works
+<img width="345" height="315" alt="image" src="https://github.com/user-attachments/assets/996c52bf-159a-4d0b-8064-519b5bd41934" />
 
-Lambda Triggered
-      │
-      ▼
-List all objects in S3 bucket (paginated)
-      │
-      ▼
-For each object:
-  LastModified < (now - 60 minutes)?
-      │
-     YES ──► Add to delete batch
-      │
-      NO ──► Retain (log only)
-      │
-      ▼
-Batch delete in chunks of 1000 (S3 API limit)
-      │
-      ▼
-Print summary to  Log output
 
 # Assignment - 3
 
