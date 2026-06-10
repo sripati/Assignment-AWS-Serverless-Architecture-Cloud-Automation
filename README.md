@@ -224,7 +224,223 @@ return {
 <img width="345" height="315" alt="image" src="https://github.com/user-attachments/assets/996c52bf-159a-4d0b-8064-519b5bd41934" />
 
 
-# Assignment - 3
+# Assignment - 4
+
+### EC2 Volume
+<img width="1470" height="627" alt="Pasted Graphic 23" src="https://github.com/user-attachments/assets/fb39dff5-ae47-40f6-a67b-12a514962709" />
+<img width="1470" height="710" alt="Pasted Graphic 20" src="https://github.com/user-attachments/assets/39dc9194-8c37-4294-9401-ecd762752810" />
+
+### Volume Status Check
+<img width="1470" height="374" alt="Pasted Graphic 21" src="https://github.com/user-attachments/assets/a7b56e43-cd90-4aca-90b2-95ed73af1321" />
+
+### Volume Tags
+<img width="1430" height="301" alt="Pasted Graphic 24" src="https://github.com/user-attachments/assets/5aacb8ea-118e-42da-bf58-81878c20d54c" />
+
+### Snapshots
+<img width="1470" height="325" alt="Pasted Graphic 25" src="https://github.com/user-attachments/assets/a78d94ad-ae4b-4116-8399-d111a867d8a7" />
+
+### IAM Role
+<img width="1469" height="683" alt="Pasted Graphic 26" src="https://github.com/user-attachments/assets/c883397f-2de5-455e-b1f0-8f35bf9574de" />
+
+### Lambda Function
+<img width="1470" height="504" alt="= a n c" src="https://github.com/user-attachments/assets/dc0d33eb-7aca-4d15-94be-0f1b9b4aa2af" />
+<img width="1468" height="502" alt="General configuration -" src="https://github.com/user-attachments/assets/542445b7-2e20-472f-8bfd-5f6c20147483" />
+
+### Source Code
+
+```
+import boto3
+from datetime import datetime, timezone, timedelta
+
+#── Configuration ──────────────────────────────────────
+
+REGION            = 'us-east-1'   #Change to your region
+RETENTION_DAYS    = 30            #Snapshots older than this will be deleted
+BACKUP_TAG_KEY    = 'Backup'      #Tag key to identify volumes
+BACKUP_TAG_VALUE  = 'true'        #Tag value to identify volumes
+
+def lambda_handler(event, context):
+    ec2       = boto3.client('ec2', region_name=REGION)
+    account   = boto3.client('sts').get_caller_identity()['Account']
+    now       = datetime.now(timezone.utc)
+    cutoff    = now - timedelta(days=RETENTION_DAYS)
+    timestamp = now.strftime('%Y-%m-%d %H:%M:%S')
+
+    print(f"{'='*65}")
+    print(f"  EBS SNAPSHOT MANAGER")
+    print(f"  Run Time  : {timestamp} UTC")
+    print(f"  Account   : {account}")
+    print(f"  Region    : {REGION}")
+    print(f"  Retention : {RETENTION_DAYS} days (cutoff: {cutoff.strftime('%Y-%m-%d')})")
+    print(f"{'='*65}\n")
+
+    created_snapshots = []
+    deleted_snapshots = []
+    error_log         = []
+
+    # ── PHASE 1: Discover volumes tagged for backup ───────────────────────────
+    print(f"📦  PHASE 1: Discovering volumes tagged [{BACKUP_TAG_KEY}={BACKUP_TAG_VALUE}]")
+    print(f"{'-'*65}")
+
+    volumes_response = ec2.describe_volumes(
+        Filters=[
+            {'Name': f'tag:{BACKUP_TAG_KEY}', 'Values': [BACKUP_TAG_VALUE]},
+            {'Name': 'status',                'Values': ['available', 'in-use']}
+        ]
+    )
+    volumes = volumes_response.get('Volumes', [])
+
+    if not volumes:
+        print("  ⚠️  No volumes found with the backup tag. Exiting phase 1.\n")
+    else:
+        print(f"  Found {len(volumes)} volume(s) to snapshot.\n")
+
+    #── PHASE 2: Create snapshots ───────────────────────────────────
+    print(f"📸  PHASE 2: Creating Snapshots")
+    print(f"{'-'*65}")
+
+    for vol in volumes:
+        vol_id    = vol['VolumeId']
+        vol_size  = vol['Size']
+        vol_state = vol['State']
+        vol_az    = vol['AvailabilityZone']
+
+        # Pull the Name tag if present
+        name_tag = next(
+            (t['Value'] for t in vol.get('Tags', []) if t['Key'] == 'Name'),
+            'Unnamed'
+        )
+
+        snap_description = (
+            f"AutoBackup | Vol: {vol_id} | {name_tag} | {now.strftime('%Y-%m-%d')}"
+        )
+
+        try:
+            snap = ec2.create_snapshot(
+                VolumeId    = vol_id,
+                Description = snap_description,
+                TagSpecifications=[{
+                    'ResourceType': 'snapshot',
+                    'Tags': [
+                        {'Key': 'Name',        'Value': f"AutoBackup-{name_tag}-{now.strftime('%Y%m%d')}"},
+                        {'Key': 'VolumeId',    'Value': vol_id},
+                        {'Key': 'CreatedBy',   'Value': 'Lambda-EBSSnapshotManager'},
+                        {'Key': 'BackupDate',  'Value': now.strftime('%Y-%m-%d')},
+                        {'Key': 'Retention',   'Value': f'{RETENTION_DAYS} days'}
+                    ]
+                }]
+            )
+
+            snap_id = snap['SnapshotId']
+            created_snapshots.append({
+                'snapshot_id': snap_id,
+                'volume_id':   vol_id,
+                'volume_name': name_tag,
+                'volume_size': vol_size,
+                'volume_az':   vol_az,
+                'volume_state': vol_state,
+            })
+
+            print(f"  ✅  Created  : {snap_id}")
+            print(f"      Volume  : {vol_id} ({name_tag})")
+            print(f"      Size    : {vol_size} GiB | AZ: {vol_az} | State: {vol_state}")
+            print(f"      Desc    : {snap_description}\n")
+
+        except Exception as e:
+            error_log.append({'volume_id': vol_id, 'error': str(e)})
+            print(f"  ❌  FAILED   : {vol_id} — {str(e)}\n")
+
+    #── PHASE 3: Cleanup old snapshots ────────────────────────────────────────
+    print(f"🧹  PHASE 3: Cleaning Up Snapshots Older Than {RETENTION_DAYS} Days")
+    print(f"{'-'*65}")
+
+    #Only fetch snapshots created by this Lambda (tagged with CreatedBy)
+    old_snaps_response = ec2.describe_snapshots(
+        OwnerIds = ['self'],
+        Filters  = [
+            {'Name': 'tag:CreatedBy', 'Values': ['Lambda-EBSSnapshotManager']},
+            {'Name': 'status',        'Values': ['completed']}
+        ]
+    )
+    all_managed_snaps = old_snaps_response.get('Snapshots', [])
+    print(f"  Total managed snapshots found: {len(all_managed_snaps)}")
+
+    snaps_to_delete = [
+        s for s in all_managed_snaps
+        if s['StartTime'] < cutoff
+    ]
+    print(f"  Snapshots older than {RETENTION_DAYS} days: {len(snaps_to_delete)}\n")
+
+    for snap in snaps_to_delete:
+        snap_id   = snap['SnapshotId']
+        snap_date = snap['StartTime'].strftime('%Y-%m-%d')
+        snap_vol  = snap.get('VolumeId', 'N/A')
+        snap_desc = snap.get('Description', '')
+        age_days  = (now - snap['StartTime']).days
+
+        try:
+            ec2.delete_snapshot(SnapshotId=snap_id)
+            deleted_snapshots.append({
+                'snapshot_id': snap_id,
+                'volume_id':   snap_vol,
+                'created':     snap_date,
+                'age_days':    age_days
+            })
+            print(f"  🗑️   Deleted : {snap_id}")
+            print(f"       Volume : {snap_vol}")
+            print(f"       Date   : {snap_date} ({age_days} days old)\n")
+
+        except Exception as e:
+            error_log.append({'snapshot_id': snap_id, 'error': str(e)})
+            print(f"  ❌  FAILED to delete {snap_id} — {str(e)}\n")
+
+    if not snaps_to_delete:
+        print("  ✔️   No old snapshots to clean up.\n")
+
+    #── Final Summary ─────────────────────────────────────────────────────────
+    print(f"{'='*65}")
+    print(f"  SUMMARY")
+    print(f"{'='*65}")
+    print(f"  Volumes discovered  : {len(volumes)}")
+    print(f"  Snapshots created   : {len(created_snapshots)}")
+    print(f"  Snapshots deleted   : {len(deleted_snapshots)}")
+    print(f"  Errors              : {len(error_log)}")
+
+    if created_snapshots:
+        print(f"\n  Newly Created:")
+        for s in created_snapshots:
+            print(f"    📸  {s['snapshot_id']}  ←  {s['volume_id']} ({s['volume_name']})")
+
+    if deleted_snapshots:
+        print(f"\n  Cleaned Up:")
+        for s in deleted_snapshots:
+            print(f"    🗑️   {s['snapshot_id']}  |  {s['age_days']} days old")
+
+    if error_log:
+        print(f"\n  Errors:")
+        for e in error_log:
+            print(f"    ❌  {e}")
+
+    print(f"{'='*65}")
+
+    return {
+        'statusCode': 200,
+        'body': {
+            'volumes_found':      len(volumes),
+            'snapshots_created':  [s['snapshot_id'] for s in created_snapshots],
+            'snapshots_deleted':  [s['snapshot_id'] for s in deleted_snapshots],
+            'errors':             error_log
+        }
+    }
+```
+### After Test Run
+<img width="1470" height="423" alt="Pasted Graphic 29" src="https://github.com/user-attachments/assets/d0db3256-ec9c-4884-9003-b8e029065f71" />
+<img width="753" height="360" alt="Pasted Graphic" src="https://github.com/user-attachments/assets/f6252f9e-21a0-4a84-9788-aaf3e1225167" />
+<img width="830" height="200" alt="Pasted Graphic 1" src="https://github.com/user-attachments/assets/3305516b-f13b-41f8-9903-0c58599f4de2" />
+<img width="747" height="353" alt="Pasted Graphic 2" src="https://github.com/user-attachments/assets/55cc7b52-54a3-4957-945f-59a910c892d4" />
+<img width="759" height="142" alt="Pasted Graphic 3" src="https://github.com/user-attachments/assets/f5ddad25-597e-45e7-a6be-6c33c994a2ec" />
+
+
 
 
 
