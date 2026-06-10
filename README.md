@@ -440,6 +440,279 @@ def lambda_handler(event, context):
 <img width="747" height="353" alt="Pasted Graphic 2" src="https://github.com/user-attachments/assets/55cc7b52-54a3-4957-945f-59a910c892d4" />
 <img width="759" height="142" alt="Pasted Graphic 3" src="https://github.com/user-attachments/assets/f5ddad25-597e-45e7-a6be-6c33c994a2ec" />
 
+# Assignment - 7 (DynamoDB Item Change Alert Using AWS Lambda, Boto3, and SNS)
+
+### DynamoDB Setup
+*Create the Table*
+- Go to AWS Console → DynamoDB -> Create Table
+- Table name: StudentRecords
+- Partition key: studentId (String)
+- Leave other settings as default → click Create
+<img width="766" height="201" alt="Pasted Graphic 5" src="https://github.com/user-attachments/assets/a702c227-0d8e-44c0-ae23-9e0bf5dc0f85" />
+<img width="741" height="349" alt="Pasted Graphic 6" src="https://github.com/user-attachments/assets/c3f45bd5-f29b-4837-b6e5-06f3fa2dd60a" />
+
+### SNS Setup
+*Create a Topic*
+- Go to SNS -> Topics -> Create Topic
+- Type: Standard
+- Name: DynamoDB-Change-Alerts
+- Click Create Topic
+  
+*Subscribe Your Email*
+- Inside the topic, click Create Subscription
+- Protocol: Email
+- Endpoint: sripati.misra@gmail.com
+- Click Create Subscription
+- Check your inbox and confirm the subscription
+<img width="784" height="290" alt="Ce Change-Alerte" src="https://github.com/user-attachments/assets/09f30b84-ff0d-4220-abc6-26b8b3b215ae" />
+<img width="755" height="357" alt="Pasted Graphic 8" src="https://github.com/user-attachments/assets/e7057070-291a-48cd-83cb-c3e354060542" />
+<img width="743" height="141" alt="Pasted Graphic 9" src="https://github.com/user-attachments/assets/187376e5-8b0c-4e1b-9f08-755926ad9ac4" />
+<img width="633" height="159" alt="Pasted Graphic 10" src="https://github.com/user-attachments/assets/6465624a-b5c7-4d45-8490-d48c9c119bf2" />
+<img width="758" height="312" alt="Subscription confirmed!" src="https://github.com/user-attachments/assets/840034f3-304c-411d-91c4-ef0395fb206b" />
+<img width="740" height="130" alt="Pasted Graphic 12" src="https://github.com/user-attachments/assets/5c518b7d-d3e4-4187-8c9d-b7c9ce3349cc" />
+
+### IAM Role for Lambda
+*Create the Role*
+- Go to IAM -> Roles -> Create Role
+- Trusted entity: AWS Service -> Lambda
+
+*Attach Policies*
+- AWSLambdaDynamoDBExecutionRole -> Read DynamoDB Streams + write CloudWatch logs
+- AmazonSNSFullAccess -> Publish SNS notifications
+
+<img width="744" height="350" alt="Pasted Graphic 13" src="https://github.com/user-attachments/assets/87d1a82b-1d51-44c7-8e5d-cafd5a19224b" />
+
+### Lambda Function
+*Create the Function*
+- Go to Lambda -> Create Function -> Author from scratch
+- Name: DynamoDBChangeAlertFunction
+- Runtime: Python 3.14
+- Execution role: Use existing role
+
+*Deploy the Code*
+- Write the Python code
+- Use the actual SNS ARN
+
+*Set Timeout*
+- Go to Configuration -> General Configuration
+- Timeout: 30 seconds (safe buffer for SNS calls)
+
+*lambda_function.py*
+
+```
+import json
+import boto3
+import logging
+from decimal import Decimal
+
+# Configure logging
+logger = logging.getLogger()
+logger.setLevel(logging.INFO)
+
+# Initialize SNS client
+sns_client = boto3.client('sns')
+
+# SNS Topic ARN - Replace with your actual SNS Topic ARN
+SNS_TOPIC_ARN = 'arn:aws:sns:us-east-1:202077789702:DynamoDB-Change-Alerts'
+
+class DecimalEncoder(json.JSONEncoder):
+    """Handle Decimal types from DynamoDB"""
+    def default(self, obj):
+        if isinstance(obj, Decimal):
+            return str(obj)
+        return super().default(obj)
+
+def parse_dynamodb_item(dynamodb_item):
+    """Parse DynamoDB item format to readable dictionary"""
+    parsed = {}
+    for key, value in dynamodb_item.items():
+        for data_type, data_value in value.items():
+            if data_type == 'S':     # String
+                parsed[key] = data_value
+            elif data_type == 'N':   # Number
+                parsed[key] = data_value
+            elif data_type == 'BOOL':  # Boolean
+                parsed[key] = data_value
+            elif data_type == 'L':   # List
+                parsed[key] = data_value
+            elif data_type == 'M':   # Map
+                parsed[key] = parse_dynamodb_item(data_value)
+            elif data_type == 'NULL':
+                parsed[key] = None
+            else:
+                parsed[key] = data_value
+    return parsed
+
+def format_change_message(record):
+    """Format a human-readable change message from the DynamoDB stream record"""
+    event_name = record['eventName']  # INSERT, MODIFY, or REMOVE
+    table_name  = record['eventSourceARN'].split('/')[1]
+    
+    message_lines = [
+        "=" * 50,
+        f"DynamoDB Change Alert",
+        "=" * 50,
+        f"Table     : {table_name}",
+        f"Event Type: {event_name}",
+        f"Event ID  : {record.get('eventID', 'N/A')}",
+        ""
+    ]
+
+    if event_name == 'INSERT':
+        new_item = parse_dynamodb_item(record['dynamodb'].get('NewImage', {}))
+        message_lines += [
+            ">>> NEW ITEM INSERTED <<<",
+            f"New Item Data:",
+            json.dumps(new_item, indent=2, cls=DecimalEncoder)
+        ]
+        logger.info(f"INSERT event detected for table: {table_name}")
+
+    elif event_name == 'MODIFY':
+        old_item = parse_dynamodb_item(record['dynamodb'].get('OldImage', {}))
+        new_item = parse_dynamodb_item(record['dynamodb'].get('NewImage', {}))
+
+        # Identify which fields changed
+        changed_fields = []
+        all_keys = set(old_item.keys()) | set(new_item.keys())
+        for field in all_keys:
+            old_val = old_item.get(field, '<not present>')
+            new_val = new_item.get(field, '<not present>')
+            if old_val != new_val:
+                changed_fields.append({
+                    'field'    : field,
+                    'old_value': old_val,
+                    'new_value': new_val
+                })
+
+        message_lines += [
+            ">>> ITEM MODIFIED <<<",
+            "",
+            "Old Item Data:",
+            json.dumps(old_item, indent=2, cls=DecimalEncoder),
+            "",
+            "New Item Data:",
+            json.dumps(new_item, indent=2, cls=DecimalEncoder),
+            "",
+            f"Changed Fields ({len(changed_fields)} change(s) detected):"
+        ]
+        for change in changed_fields:
+            message_lines.append(
+                f"  - {change['field']}: '{change['old_value']}' --> '{change['new_value']}'"
+            )
+        logger.info(f"MODIFY event detected. {len(changed_fields)} field(s) changed in table: {table_name}")
+
+    elif event_name == 'REMOVE':
+        old_item = parse_dynamodb_item(record['dynamodb'].get('OldImage', {}))
+        message_lines += [
+            ">>> ITEM DELETED <<<",
+            "Deleted Item Data:",
+            json.dumps(old_item, indent=2, cls=DecimalEncoder)
+        ]
+        logger.info(f"REMOVE event detected for table: {table_name}")
+
+    message_lines.append("=" * 50)
+    return "\n".join(message_lines)
+
+def lambda_handler(event, context):
+    """Main Lambda handler - triggered by DynamoDB Stream"""
+    logger.info(f"Received event with {len(event['Records'])} record(s)")
+    
+    processed = 0
+    errors     = 0
+
+    for record in event['Records']:
+        try:
+            logger.info(f"Processing record - Event: {record['eventName']}, "
+                        f"Source: {record.get('eventSourceARN', 'Unknown')}")
+
+            # Only process DynamoDB stream events
+            if record.get('eventSource') != 'aws:dynamodb':
+                logger.warning(f"Skipping non-DynamoDB event: {record.get('eventSource')}")
+                continue
+
+            # Format the alert message
+            message = format_change_message(record)
+            table_name = record['eventSourceARN'].split('/')[1]
+            event_name = record['eventName']
+
+            # Build the SNS subject line
+            subject = f"DynamoDB Alert: {event_name} on table '{table_name}'"
+            
+            # Publish to SNS
+            response = sns_client.publish(
+                TopicArn = SNS_TOPIC_ARN,
+                Message  = message,
+                Subject  = subject
+            )
+
+            logger.info(f"SNS notification sent successfully. "
+                        f"MessageId: {response['MessageId']}")
+            processed += 1
+
+        except Exception as e:
+            logger.error(f"Error processing record: {str(e)}", exc_info=True)
+            errors += 1
+
+    # Summary log
+    logger.info(f"Processing complete. "
+                f"Processed: {processed}, Errors: {errors}, "
+                f"Total records: {len(event['Records'])}")
+
+    return {
+        'statusCode': 200,
+        'body': json.dumps({
+            'message'        : 'DynamoDB stream processed successfully',
+            'records_processed': processed,
+            'errors'         : errors
+        })
+    }
+```
+
+<img width="743" height="226" alt="Pasted Graphic 14" src="https://github.com/user-attachments/assets/9923b8fe-d81e-467c-9e11-4e8381226ca4" />
+<img width="740" height="342" alt="Pasted Graphic 15" src="https://github.com/user-attachments/assets/a9c6e28c-3a48-430a-bc25-3d1815896d36" />
+<img width="754" height="208" alt="Pasted Graphic 16" src="https://github.com/user-attachments/assets/cab12ba5-14eb-4b7f-ac03-da2b67dbb5c0" />
+
+### DynamoDB Streams + Lambda Trigger
+*Enable Streams*
+- Go to DynamoDB -> StudentRecords -> Exports and Streams
+- Under DynamoDB stream details -> Enable
+- View type: New and old images
+
+*Add Lambda Trigger*
+- On the Streams page, click Create trigger
+- Lambda function: DynamoDBChangeAlertFunction
+- Batch size: 1 (alert per change)
+- Click Create trigger
+
+<img width="736" height="245" alt="Pasted Graphic 18" src="https://github.com/user-attachments/assets/ae5f8541-4feb-4e02-a89a-0ac89450b44b" />
+<img width="736" height="260" alt="Pasted Graphic 19" src="https://github.com/user-attachments/assets/778a9b93-44e8-470d-986c-2a5b425e61ec" />
+<img width="740" height="284" alt="Pasted Graphic 20" src="https://github.com/user-attachments/assets/1a97c4e4-7bbc-494b-b432-0007b45a5873" />
+
+### Testing
+*Trigger a Change*
+- Go to DynamoDB -> StudentRecords -> Explore Items
+- Select S001 (Alice Johnson) -> Edit
+- Change grade from A to A+ -> Save
+
+*Verify Results*
+- Check your email for the SNS alert
+- Go to Lambda → Monitor → View CloudWatch logs to inspect execution logs
+
+<img width="746" height="254" alt="Pasted Graphic 21" src="https://github.com/user-attachments/assets/4ee0ba20-0db0-4887-99ee-22953c67db25" />
+<img width="1469" height="582" alt="Studentfecords" src="https://github.com/user-attachments/assets/0ede805f-8d45-4047-89b3-8f23c29a1454" />
+<img width="742" height="307" alt="Pasted Graphic 23" src="https://github.com/user-attachments/assets/8ee94505-2667-4196-a3b1-cab37b933712" />
+<img width="648" height="355" alt="Pasted Graphic 24" src="https://github.com/user-attachments/assets/f71667d9-fa04-45a0-90d0-d43ef32cdbe7" />
+
+### Architecture Diagram
+<img width="530" height="320" alt="DynamoDB" src="https://github.com/user-attachments/assets/1487631e-f150-4bef-a696-8db6bc9d29f1" />
+
+
+
+
+
+
+
+
 
 
 
