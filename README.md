@@ -1,7 +1,7 @@
 # Assignment-AWS-Serverless-Architecture-Cloud-Automation
 Assignment of AWS: Serverless Architecture and Cloud Automation
 
-# Assignment - 1
+# Assignment - 1 (Automated Instance Management Using AWS Lambda and Boto3)
 
 ### EC2 Instances
 <img width="1470" height="220" alt="Pasted Graphic 8" src="https://github.com/user-attachments/assets/87ca4658-cae2-4cad-9db3-910d1b420059" />
@@ -92,7 +92,7 @@ return {
 ### How It Works:
 <img width="552" height="96" alt="image" src="https://github.com/user-attachments/assets/b9601615-a83e-4586-8d91-0f45d45e51ed" />
 
-# Assignment - 2
+# Assignment - 2 (Automated S3 Bucket Cleanup Using AWS Lambda and Boto3)
 
 ### Amazons3 -> Buckets
 <img width="1470" height="479" alt="Pasted Graphic 15" src="https://github.com/user-attachments/assets/ae7db34f-4e72-4cee-9000-600aa276acce" />
@@ -224,7 +224,7 @@ return {
 <img width="345" height="315" alt="image" src="https://github.com/user-attachments/assets/996c52bf-159a-4d0b-8064-519b5bd41934" />
 
 
-# Assignment - 4
+# Assignment - 4 (Automatic EBS Snapshot and Cleanup Using AWS Lambda and Boto3)
 
 ### EC2 Volume
 <img width="1470" height="627" alt="Pasted Graphic 23" src="https://github.com/user-attachments/assets/fb39dff5-ae47-40f6-a67b-12a514962709" />
